@@ -1,0 +1,12 @@
+{
+    "id": "{7DA421CC-1950-45FF-9AB0-071FD6781699}",
+    "name": "SymconSMA",
+    "author": "Heiko Schrörs",
+    "url": "https://github.com/HeikoSchroers/SymconSMA",
+    "compatibility": {
+        "version": "8.0"
+    },
+    "version": "1.0",
+    "build": 1,
+    "date": 0
+}

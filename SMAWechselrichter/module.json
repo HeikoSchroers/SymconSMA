@@ -1,0 +1,12 @@
+{
+    "id": "{D9DEDFB7-74B9-4195-982B-CB467AB8ED80}",
+    "name": "SMA Wechselrichter",
+    "type": 3,
+    "vendor": "SMA",
+    "aliases": ["SMA Sunny Tripower", "SMA Sunny Boy"],
+    "parentRequirements": ["{E310B701-4AE7-458E-B618-EC13A1A6F6A8}"],
+    "childRequirements": [],
+    "implemented": ["{77B31ABB-18FA-4B91-BB63-E5B2AB5588F4}"],
+    "prefix": "SMAWR",
+    "url": "https://github.com/HeikoSchroers/SymconSMA"
+}
