@@ -6,7 +6,7 @@ lesend.
 
 ## Voraussetzungen
 
-- IP-Symcon ab 8.0, getestet mit 9.0
+- IP-Symcon ab 9.1 (bis Modulversion 1.0: ab 8.0)
 - Wechselrichter im lokalen Netz, **Modbus-TCP-Server eingeschaltet**
 - getestet mit Gerätetyp 19051, Firmware 4.8.39.R
 
@@ -19,8 +19,10 @@ Port 502.
 
 1. In der **Modulsteuerung** (Kern-Instanzen → Modules) diese URL hinzufügen:
    `https://github.com/HeikoSchroers/SymconSMA`
-2. Eine Instanz **SMA Wechselrichter** anlegen. Symcon legt dazu ein
-   **ModBus Gateway** und einen **Client Socket** an.
+2. Eine Instanz **SMA Wechselrichter** anlegen. Die Konsole legt dazu ein
+   **ModBus Gateway** und einen **Client Socket** an. Wer die Instanz per
+   Skript anlegt (`IPS_CreateInstance`), verbindet sie selbst mit einem
+   neuen ModBus Gateway.
 3. In der Instanz eintragen:
    - Adresse des Wechselrichters
    - Port **502** und Unit-ID **3** (SMA antwortet nicht auf die Vorgabe 1)
@@ -34,6 +36,14 @@ trägt ihre Werte selbst ein, und zwar nur, wenn sie abweichen.
 **Verbindung testen** (unten im Formular) prüft Gateway und Socket und liest
 einmal alle Werte. Darüber steht, wann zuletzt erfolgreich gelesen wurde.
 
+### Umstieg auf Version 1.1
+
+Version 1.1 baut auf `IPSModuleStrict` und den Vorlagen von IP-Symcon 9.1
+auf. Instanz, Variablen, Idents, Einheiten und Archiv bleiben, nur die
+Anzeige ändert sich (siehe „Darstellung“). Eines ist neu: IP-Symcon lässt
+fremde Skripte die Variablen der Instanz nicht mehr beschreiben
+(`SetValue` von außen scheitert). Lesen geht wie bisher.
+
 ## Variablen
 
 | Bereich | Variablen |
@@ -42,6 +52,13 @@ einmal alle Werte. Darüber steht, wann zuletzt erfolgreich gelesen wurde.
 | Leistung | AC-Leistung, DC-Leistung, je String Leistung, Spannung und Strom, je Phase Leistung, Spannung und Strom, Netzfrequenz, Innentemperatur |
 | Energie | Ertrag heute, Ertrag gesamt |
 | Gerät | Gerätetyp, Firmware, Nennleistung, Wirkleistungsgrenze |
+
+**Darstellung:** Leistung, Spannung, Strom, Frequenz und die Störung nutzen
+die Vorlagen von IP-Symcon. Leistungen erscheinen dadurch ab 1000 W in kW.
+Die Störung zeigt „OK“ oder „Fehler“ und wird bei einem Fehler rot.
+Energiemengen (kWh), Temperatur und Isolationswiderstand haben eine eigene
+Darstellung, weil keine Vorlage passt. Die Icons stehen in der Darstellung,
+nicht am Objekt; wer ein anderes möchte, setzt es in der Konsole am Objekt.
 
 Der Gesamtertrag wird nie auf 0 gesetzt. Eine 0 ist immer ein Lesefehler,
 und das Archiv würde den ganzen Stand sonst neu zählen.

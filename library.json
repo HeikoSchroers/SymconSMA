@@ -4,9 +4,9 @@
     "author": "Heiko Schrörs",
     "url": "https://github.com/HeikoSchroers/SymconSMA",
     "compatibility": {
-        "version": "8.0"
+        "version": "9.1"
     },
-    "version": "1.0",
-    "build": 2,
+    "version": "1.1",
+    "build": 3,
     "date": 0
 }
