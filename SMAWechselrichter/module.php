@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/VerbindungKette.php';
+require_once __DIR__ . '/../libs/Darstellung.php';
 
 /**
  * SMA-Wechselrichter (Sunny Tripower, Sunny Boy) ueber das ModBus Gateway von
@@ -25,17 +26,14 @@ require_once __DIR__ . '/../libs/VerbindungKette.php';
  * 4. 32-Bit-Werte: hohes Wort zuerst. Bloecke bis 72 Register kommen
  *    vollstaendig an, auch ueber unbelegte Adressen hinweg.
  */
-class SMAWechselrichter extends IPSModule
+class SMAWechselrichter extends IPSModuleStrict
 {
     use \SymconSMA\VerbindungKette;
+    use \SymconSMA\Darstellung;
 
     private const VERBINDUNG = ['Port' => 502, 'GatewayMode' => 0, 'LoggerSerial' => false];
     private const GATEWAY = '{A5F663AB-C400-4FE5-B207-4D67CC030564}';
     private const MODBUS_TX = '{E310B701-4AE7-458E-B618-EC13A1A6F6A8}';
-
-    // Darstellungen von IP-Symcon (/usr/share/symcon/presentations/)
-    private const P_WERT = '{3319437D-7CDE-699D-750A-3C6A3841FA75}';
-    private const P_ZEIT = '{497C4845-27FA-6E4F-AE37-5D951D3BDBF9}';
 
     private const BLOECKE = [
         [30051, 10],   // Geraeteklasse, -typ, Firmware
@@ -48,18 +46,16 @@ class SMAWechselrichter extends IPSModule
     /** Nach so vielen Sekunden ohne Antwort gelten die Leistungen als 0. */
     private const LEISTUNG_VERFALL = 300;
 
-    public function Create()
+    public function Create(): void
     {
         parent::Create();
 
         $this->RegisterPropertyInteger('Interval', 10);
         $this->RegisterTimer('Update', 0, 'SMAWR_Update($_IPS[\'TARGET\']);');
         $this->registriereVerbindung();
-
-        $this->RequireParent(self::GATEWAY);
     }
 
-    public function ApplyChanges()
+    public function ApplyChanges(): void
     {
         parent::ApplyChanges();
 
@@ -68,9 +64,19 @@ class SMAWechselrichter extends IPSModule
         $this->wendeVerbindungAn();
     }
 
-    public function GetConfigurationForm()
+    public function GetConfigurationForm(): string
     {
         return $this->formularMitVerbindung(__DIR__ . '/form.json');
+    }
+
+    /**
+     * Die Konsole legt beim Anlegen ein eigenes ModBus Gateway an (frueher
+     * RequireParent). Ein Gateway je Geraet, weil das Geraet seine Unit-ID
+     * dort selbst eintraegt (libs/VerbindungKette.php).
+     */
+    public function GetCompatibleParents(): string
+    {
+        return (string) json_encode(['type' => 'require', 'moduleIDs' => [self::GATEWAY]]);
     }
 
     // ===================== Oeffentliche Funktionen =====================
@@ -150,7 +156,7 @@ class SMAWechselrichter extends IPSModule
                 'Function' => $funktion,
                 'Address'  => $adresse,
                 'Quantity' => $anzahl,
-                'Data'     => '',
+                'Data'     => '',   // nur Lesen; Schreibdaten waeren HEX-kodiert
             ]));
         } catch (Throwable $e) {
             $fehler = $e->getMessage();
@@ -241,10 +247,15 @@ class SMAWechselrichter extends IPSModule
     private function registerVariables(): void
     {
         $pos = 0;
-        $v = function (string $ident, string $name, int $typ, array $praes = []) use (&$pos): void {
+        $v = function (string $ident, string $name, int $typ, array $darstellung) use (&$pos): void {
             $pos += 10;
-            $this->registerVariable($ident, $name, $typ, $praes, $pos);
+            $this->registriereVariable($ident, $name, $typ, $darstellung, $pos);
         };
+        $bool = VARIABLETYPE_BOOLEAN;
+        $int = VARIABLETYPE_INTEGER;
+        $float = VARIABLETYPE_FLOAT;
+        $text = VARIABLETYPE_STRING;
+
         $nenn = 0.0;
         $nennId = @IPS_GetObjectIDByIdent('P_NENN', $this->InstanceID);
         if ($nennId) {
@@ -252,139 +263,56 @@ class SMAWechselrichter extends IPSModule
         }
         $pMax = $nenn > 0 ? $nenn : 10000.0;
 
+        // Vorlagen von IP-Symcon. Leistungen zeigt die Vorlage ab 1000 W in kW.
+        $leistung = static fn (string $icon, float $max = 0.0): array => self::pVorlage(
+            VARIABLE_TEMPLATE_VALUE_PRESENTATION_POWER, ['ICON' => $icon, 'MIN' => 0, 'MAX' => $max]);
+        $spannung = static fn (float $min, float $max): array => self::pVorlage(
+            VARIABLE_TEMPLATE_VALUE_PRESENTATION_VOLTAGE, ['MIN' => $min, 'MAX' => $max]);
+        $strom = static fn (): array => self::pVorlage(
+            VARIABLE_TEMPLATE_VALUE_PRESENTATION_CURRENT, ['MIN' => 0, 'MAX' => 20]);
+
         // Status
-        $v('VERBINDUNG', 'Verbindung', 0, self::pBool('getrennt', 'verbunden', 'Network'));
-        $v('STAND', 'Letzte Aktualisierung', 1, self::pZeit());
-        $v('ZUSTAND', 'Betriebszustand', 1, self::pAufz([35 => 'Fehler', 303 => 'Aus', 307 => 'Ok', 455 => 'Warnung'], 'Information'));
-        $v('NETZRELAIS', 'Netzrelais', 1, self::pAufz([51 => 'geschlossen', 311 => 'offen'], 'Electricity'));
-        $v('STOERUNG', 'Störung', 0, self::pBool('keine', 'Störung', 'Warning'));
-        $v('STOERCODE', 'Störungscode', 1, self::pAufz([0 => 'keiner'], 'Alert'));
-        $v('R_ISO', 'Isolationswiderstand', 2, self::pWert(' kΩ', 0, 'Ok'));
+        $v('VERBINDUNG', 'Verbindung', $bool, self::pBool('getrennt', 'verbunden', 'network-wired'));
+        $v('STAND', 'Letzte Aktualisierung', $int, self::pZeit());
+        $v('ZUSTAND', 'Betriebszustand', $int, self::pAufz([35 => 'Fehler', 303 => 'Aus', 307 => 'Ok', 455 => 'Warnung'], 'circle-info'));
+        $v('NETZRELAIS', 'Netzrelais', $int, self::pAufz([51 => 'geschlossen', 311 => 'offen'], 'utility-pole'));
+        $v('STOERUNG', 'Störung', $bool, self::pVorlage(VARIABLE_TEMPLATE_VALUE_PRESENTATION_FAULT));
+        $v('STOERCODE', 'Störungscode', $int, self::pAufz([0 => 'keiner'], 'triangle-exclamation'));
+        $v('R_ISO', 'Isolationswiderstand', $float, self::pWert(' kΩ', 0, 'omega'));
 
         // Leistung
-        $v('P_AC', 'AC-Leistung', 1, self::pWert(' W', 0, 'EnergySolar', 0, $pMax));
-        $v('P_DC', 'DC-Leistung', 1, self::pWert(' W', 0, 'EnergySolar', 0, $pMax));
+        $v('P_AC', 'AC-Leistung', $int, $leistung('solar-panel', $pMax));
+        $v('P_DC', 'DC-Leistung', $int, $leistung('solar-panel', $pMax));
         foreach (['A', 'B'] as $s) {
-            $v("P_DC_$s", "String $s Leistung", 1, self::pWert(' W', 0, 'EnergySolar', 0, $pMax));
-            $v("U_DC_$s", "String $s Spannung", 2, self::pWert(' V', 1, 'Power', 0, 1000));
-            $v("I_DC_$s", "String $s Strom", 2, self::pWert(' A', 2, 'Electricity', 0, 20));
+            $v("P_DC_$s", "String $s Leistung", $int, $leistung('solar-panel', $pMax));
+            $v("U_DC_$s", "String $s Spannung", $float, $spannung(0, 1000));
+            $v("I_DC_$s", "String $s Strom", $float, $strom());
         }
         foreach ([1, 2, 3] as $n) {
-            $v("P_L$n", "Leistung L$n", 1, self::pWert(' W', 0, 'Lightning', 0, $pMax / 3));
-            $v("U_L$n", "Spannung L$n", 2, self::pWert(' V', 1, 'Power', 200, 260));
-            $v("I_L$n", "Strom L$n", 2, self::pWert(' A', 2, 'Electricity', 0, 20));
+            $v("P_L$n", "Leistung L$n", $int, $leistung('bolt', $pMax / 3));
+            $v("U_L$n", "Spannung L$n", $float, $spannung(200, 260));
+            $v("I_L$n", "Strom L$n", $float, $strom());
         }
-        $v('FREQ', 'Netzfrequenz', 2, self::pWert(' Hz', 2, 'Gauge', 45, 55));
-        $v('TEMP', 'Innentemperatur', 2, self::pWert(' °C', 1, 'Temperature', -20, 90));
+        $v('FREQ', 'Netzfrequenz', $float, self::pVorlage(VARIABLE_TEMPLATE_VALUE_PRESENTATION_FREQUENCY, ['ICON' => 'wave-sine', 'MIN' => 45, 'MAX' => 55]));
+        $v('TEMP', 'Innentemperatur', $float, self::pWert(' °C', 1, 'temperature-half', -20, 90));
 
-        // Energie
-        $v('E_HEUTE', 'Ertrag heute', 2, self::pWert(' kWh', 2, 'EnergySolar', 0, 80));
-        $v('E_GESAMT', 'Ertrag gesamt', 2, self::pWert(' kWh', 2, 'Gauge'));
+        // Energie. Eigene Darstellung: Die Vorlage "Energie" rechnet in Wh,
+        // die Zaehler hier stehen in kWh.
+        $v('E_HEUTE', 'Ertrag heute', $float, self::pWert(' kWh', 2, 'solar-panel', 0, 80));
+        $v('E_GESAMT', 'Ertrag gesamt', $float, self::pWert(' kWh', 2, 'meter-bolt'));
 
         // Geraet
-        $v('TYP', 'Gerätetyp', 1, self::pWert('', 0, 'Information'));
-        $v('FIRMWARE', 'Firmware', 3, ['ICON' => 'Information']);
-        $v('P_NENN', 'Nennleistung', 1, self::pWert(' W', 0, 'Lightning'));
-        $v('P_GRENZE', 'Wirkleistungsgrenze', 1, self::pWert(' W', 0, 'Lightning'));
+        $v('TYP', 'Gerätetyp', $int, self::pWert('', 0, 'circle-info'));
+        $v('FIRMWARE', 'Firmware', $text, self::pText('microchip'));
+        $v('P_NENN', 'Nennleistung', $int, $leistung('bolt'));
+        $v('P_GRENZE', 'Wirkleistungsgrenze', $int, $leistung('gauge-max'));
     }
 
-    /**
-     * Variable mit Darstellung anlegen. Ohne Schluessel PRESENTATION wird
-     * nur das Icon gesetzt (Textvariablen).
-     */
-    private function registerVariable(string $ident, string $name, int $typ, array $praes, int $pos): void
-    {
-        $icon = $praes['ICON'] ?? '';
-        $darstellung = isset($praes['PRESENTATION']) ? self::fuerTyp($praes, $typ) : '';
-        switch ($typ) {
-            case 0:
-                $this->RegisterVariableBoolean($ident, $name, $darstellung, $pos);
-                break;
-            case 1:
-                $this->RegisterVariableInteger($ident, $name, $darstellung, $pos);
-                break;
-            case 2:
-                $this->RegisterVariableFloat($ident, $name, $darstellung, $pos);
-                break;
-            default:
-                $this->RegisterVariableString($ident, $name, $darstellung, $pos);
-        }
-        $id = $this->GetIDForIdent($ident);
-        if ($icon !== '' && IPS_GetObject($id)['ObjectIcon'] !== $icon) {
-            IPS_SetIcon($id, $icon);
-        }
-    }
-
-    /**
-     * Darstellung so zuschneiden, dass IP-Symcon 9.1 sie annimmt. Seit 9.1
-     * ist ein unbekannter Parameter oder ein falscher Typ ein Fehler, und
-     * die ganze Instanz wird beim Start nicht mehr angelegt:
-     * - ICON kennt nur die Darstellung "Wert". Bei Datum/Zeit und Dauer
-     *   steht das Icon nur am Objekt (IPS_SetIcon).
-     * - MIN und MAX muessen den Typ der Variable haben, bei Ganzzahlen
-     *   also int statt float.
-     */
-    private static function fuerTyp(array $praes, int $typ): array
-    {
-        if ($praes['PRESENTATION'] !== self::P_WERT) {
-            unset($praes['ICON']);
-        }
-        foreach (['MIN', 'MAX'] as $grenze) {
-            if (isset($praes[$grenze])) {
-                $praes[$grenze] = $typ === 1 ? (int) round($praes[$grenze]) : (float) $praes[$grenze];
-            }
-        }
-        return $praes;
-    }
-
-    private function setIf(string $ident, $wert): void
+    private function setIf(string $ident, mixed $wert): void
     {
         if ($wert !== null) {
             $this->SetValue($ident, $wert);
         }
-    }
-
-    private static function pWert(string $suffix, int $digits, string $icon, float $min = 0.0, float $max = 0.0): array
-    {
-        return ['PRESENTATION' => self::P_WERT, 'SUFFIX' => $suffix, 'DIGITS' => $digits,
-                'ICON' => $icon, 'MIN' => $min, 'MAX' => $max];
-    }
-
-    /**
-     * Feste Texte fuer Ganzzahlen. Nicht die Darstellung "Aufzaehlung": Die
-     * verlangt eine Aktion an der Variable, und ohne Aktion zeigt die
-     * Kachel-Visualisierung nur die rohe Zahl. Die Darstellung "Wert" kennt
-     * fuer Ganzzahlen Intervalle mit festem Text.
-     */
-    private static function pAufz(array $optionen, string $icon): array
-    {
-        $iv = [];
-        foreach ($optionen as $wert => $text) {
-            $iv[] = ['IntervalMinValue' => $wert, 'IntervalMaxValue' => $wert, 'ConstantActive' => true, 'ConstantValue' => $text,
-                     'ConversionFactor' => 1, 'PrefixActive' => false, 'PrefixValue' => '', 'IconActive' => false, 'IconValue' => '',
-                     'ColorActive' => false, 'ColorValue' => -1, 'ContentColorActive' => false, 'ContentColorValue' => -1,
-                     'SuffixActive' => false, 'SuffixValue' => '', 'DigitsActive' => false, 'DigitsValue' => 0];
-        }
-        return ['PRESENTATION' => self::P_WERT, 'ICON' => $icon, 'DIGITS' => 0, 'INTERVALS_ACTIVE' => true, 'INTERVALS' => json_encode($iv)];
-    }
-
-    /**
-     * Feste Texte fuer Ja/Nein-Werte, aus demselben Grund wie pAufz. Ohne
-     * Aktion zeigte die Kachel-Visualisierung sonst ein rotes "Aus".
-     */
-    private static function pBool(string $aus, string $an, string $icon): array
-    {
-        $o = [];
-        foreach ([[false, $aus], [true, $an]] as [$wert, $text]) {
-            $o[] = ['Value' => $wert, 'Caption' => $text, 'IconActive' => false, 'IconValue' => '',
-                    'ColorActive' => false, 'ColorValue' => -1, 'ContentColorActive' => false, 'ContentColorValue' => -1];
-        }
-        return ['PRESENTATION' => self::P_WERT, 'ICON' => $icon, 'OPTIONS' => json_encode($o)];
-    }
-
-    private static function pZeit(string $icon = 'Clock'): array
-    {
-        return ['PRESENTATION' => self::P_ZEIT, 'DATE' => 2, 'TIME' => 1, 'MONTH_TEXT' => false, 'ICON' => $icon];
     }
 
     // ===================== Umrechnungen =====================
